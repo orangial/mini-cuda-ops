@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.o
+*.so
+*.log
+build/
+.cache/
+.pytest_cache/
+results/
+ncu-reports/
+*.ncu-rep
+*.tar.gz
+*.pdf
+trae-share-*.png
