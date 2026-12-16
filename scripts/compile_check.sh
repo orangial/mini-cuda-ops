@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 无 GPU 也能跑的纯编译检查：只编译 .cu（不含 torch 绑定），并打印寄存器/smem 用量。
-# 用法：bash scripts/compile_check.sh [sm_89|sm_80]
+# 用法：bash scripts/compile_check.sh [sm_120|sm_89|sm_80]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
