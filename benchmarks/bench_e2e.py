@@ -21,7 +21,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
-from kernels import cuda_ops  # noqa: E402
+from miniops import cuda_ops  # noqa: E402
 
 
 def _call_attention(layer, hidden_states, *, attention_mask, position_ids,

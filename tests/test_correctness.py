@@ -13,13 +13,13 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
-from kernels import cuda_ops, reference  # noqa: E402
+from miniops import cuda_ops, reference  # noqa: E402
 
 # T4 等 sm_75 卡上 Triton 的 tl.dot 可能不支持，可用 SKIP_TRITON=1 跳过
 if os.environ.get("SKIP_TRITON", "0") == "1":
     triton_ops = None
 else:
-    from kernels import triton_ops  # noqa: E402
+    from miniops import triton_ops  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="需要 CUDA GPU")
 

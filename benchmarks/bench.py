@@ -19,7 +19,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
-from kernels import cuda_ops, reference, triton_ops  # noqa: E402
+from miniops import cuda_ops, reference, triton_ops  # noqa: E402
 
 # GB/s（理论峰值，实际可达一般 80~90%）
 PEAK_BW = {
