@@ -90,6 +90,57 @@ for (int i = threadIdx.x;i<H;i+=BLOCK){
 //(threadIdx.x == 0) {
   //em[row] = mx;
 }
+
+// fused + 向量化：H 是 4 的倍数时走这里
+// 与标量版的唯一区别是访存宽度：读写都用 float4，指令数降到 1/4
+template <int BLOCK>
+__global__ void softmax_fused_vec4_kernel(const float* __restrict__ x,
+                                          float* __restrict__ y, int H) {
+  extern __shared__ float4 smem4[];  // H/4 个 float4，字节数与标量版相同
+  __shared__ float scratch[32];
+
+  const int row = blockIdx.x;
+  const int64_t off = (int64_t)row * H;
+  const int H4 = H >> 2;  // 每行有多少个 float4
+
+  const float4* x4 = reinterpret_cast<const float4*>(x + off);
+  float4* y4 = reinterpret_cast<float4*>(y + off);
+
+  // 第一遍：读一次全局，求行最大值
+  float mx = -INFINITY;
+  for (int i = threadIdx.x; i < H4; i += BLOCK) {
+    float4 v = __ldg(x4 + i);
+    mx = fmaxf(mx, fmaxf(fmaxf(v.x, v.y), fmaxf(v.z, v.w)));
+  }
+  mx = block_max<BLOCK>(mx, scratch);
+
+  // 第二遍：从寄存器里的 v 直接算 exp，存进 smem 供第三遍复用
+  float acc = 0.f;
+  for (int i = threadIdx.x; i < H4; i += BLOCK) {
+    float4 v = __ldg(x4 + i);
+    float4 e;
+    e.x = __expf(v.x - mx);
+    e.y = __expf(v.y - mx);
+    e.z = __expf(v.z - mx);
+    e.w = __expf(v.w - mx);
+    smem4[i] = e;
+    acc += e.x + e.y + e.z + e.w;
+  }
+  const float sum = block_sum<BLOCK>(acc, scratch);
+  const float inv = 1.f / sum;
+
+  // 第三遍：归一化并写回
+  for (int i = threadIdx.x; i < H4; i += BLOCK) {
+    float4 e = smem4[i];
+    float4 o;
+    o.x = e.x * inv;
+    o.y = e.y * inv;
+    o.z = e.z * inv;
+    o.w = e.w * inv;
+    y4[i] = o;
+  }
+}
+
 template <int BLOCK>
 __global__ void softmax_online_kernel(const float* __restrict__ x, 
                                       float* __restrict__ y, int H){
@@ -173,12 +224,16 @@ void softmax_naive_launch(const float* x, float* tmp_exp, float* tmp_max,
 void softmax_fused_launch(const float* x, float* y, int rows, int H,
                           cudaStream_t stream) {
   const size_t smem = (size_t)H * sizeof(float);
-  if (smem <= 48 * 1024) {
-    softmax_fused_kernel<kBlock>
-        <<<rows, kBlock, smem, stream>>>(x, y, H);
-  } else {
+  const bool vec = (H % 4 == 0);
+  if (smem > 48 * 1024) {
     // 整行放不下 smem 时退回 online 版本
     softmax_online_kernel<kBlock><<<rows, kBlock, 0, stream>>>(x, y, H);
+  } else if (vec) {
+    softmax_fused_vec4_kernel<kBlock>
+        <<<rows, kBlock, smem, stream>>>(x, y, H);
+  } else {
+    // H 不是 4 的倍数，只能用标量版
+    softmax_fused_kernel<kBlock><<<rows, kBlock, smem, stream>>>(x, y, H);
   }
 }
 
