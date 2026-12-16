@@ -1,0 +1,16 @@
+=== run 1 ===
+| Prefill 时延 | 76.745 ms | 76.128 ms | +0.81% |
+| Decode TPOT | 26.429 ms/token | 25.874 ms/token | +2.15% |
+| Decode 吞吐 | 37.837 token/s | 38.649 token/s | +2.15% |
+=== run 2 ===
+| Prefill 时延 | 76.827 ms | 76.186 ms | +0.84% |
+| Decode TPOT | 27.154 ms/token | 25.904 ms/token | +4.82% |
+| Decode 吞吐 | 36.827 token/s | 38.603 token/s | +4.82% |
+=== run 3 ===
+| Prefill 时延 | 76.659 ms | 76.862 ms | -0.27% |
+| Decode TPOT | 26.261 ms/token | 26.313 ms/token | -0.20% |
+| Decode 吞吐 | 38.079 token/s | 38.003 token/s | -0.20% |
+=== run 4 ===
+| Prefill 时延 | 77.207 ms | 76.177 ms | +1.35% |
+| Decode TPOT | 25.915 ms/token | 26.002 ms/token | -0.34% |
+| Decode 吞吐 | 38.587 token/s | 38.458 token/s | -0.34% |

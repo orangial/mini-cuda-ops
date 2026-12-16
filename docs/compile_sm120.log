@@ -1,0 +1,87 @@
+==> csrc/rmsnorm.cu
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9227fused_rmsnorm_scalar_kernelILi256ELb0EEEvPKfS3_S3_PfS4_if' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9227fused_rmsnorm_scalar_kernelILi256ELb0EEEvPKfS3_S3_PfS4_if
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 60.526 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9227fused_rmsnorm_scalar_kernelILi256ELb1EEEvPKfS3_S3_PfS4_if' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9227fused_rmsnorm_scalar_kernelILi256ELb1EEEvPKfS3_S3_PfS4_if
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 32.929 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9225fused_rmsnorm_vec4_kernelILi256ELb0EEEvPKfS3_S3_PfS4_if' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9225fused_rmsnorm_vec4_kernelILi256ELb0EEEvPKfS3_S3_PfS4_if
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 22.789 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9225fused_rmsnorm_vec4_kernelILi256ELb1EEEvPKfS3_S3_PfS4_if' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9225fused_rmsnorm_vec4_kernelILi256ELb1EEEvPKfS3_S3_PfS4_if
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 22.269 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9216normalize_kernelEPKfS2_S2_Pfif' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9216normalize_kernelEPKfS2_S2_Pfif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 17.619 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9212sumsq_kernelEPKfPfi' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9212sumsq_kernelEPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 9.240 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9210add_kernelEPKfS2_Pfl' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__41fffc04_10_rmsnorm_cu_a394fc9210add_kernelEPKfS2_Pfl
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers
+ptxas info    : Compile time = 1.412 ms
+==> csrc/softmax.cu
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a20softmax_fused_kernelILi256EEEvPKfPfi' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a20softmax_fused_kernelILi256EEEvPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 26.548 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a25softmax_fused_vec4_kernelILi256EEEvPKfPfi' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a25softmax_fused_vec4_kernelILi256EEEvPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 37.680 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a21softmax_online_kernelILi256EEEvPKfPfi' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a21softmax_online_kernelILi256EEEvPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 31 registers, used 1 barriers, 272 bytes smem
+ptxas info    : Compile time = 29.408 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a14row_div_kernelEPKfS2_Pfi' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a14row_div_kernelEPKfS2_Pfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 11.344 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a18row_exp_sum_kernelEPKfS2_PfS3_i' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a18row_exp_sum_kernelEPKfS2_PfS3_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 21 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 8.519 ms
+ptxas info    : Compiling entry function '_ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a14row_max_kernelEPKfPfi' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini43_GLOBAL__N__7a71a887_10_softmax_cu_c85ae34a14row_max_kernelEPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 9.082 ms
+==> csrc/sgemm.cu
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function '_ZN4mini40_GLOBAL__N__60aba778_8_sgemm_cu_a4004f9016sgemm_reg_kernelEPKfS2_Pfiii' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini40_GLOBAL__N__60aba778_8_sgemm_cu_a4004f9016sgemm_reg_kernelEPKfS2_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 134 registers, used 1 barriers, 16384 bytes smem
+ptxas info    : Compile time = 228.734 ms
+ptxas info    : Compiling entry function '_ZN4mini40_GLOBAL__N__60aba778_8_sgemm_cu_a4004f9018sgemm_tiled_kernelEPKfS2_Pfiii' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini40_GLOBAL__N__60aba778_8_sgemm_cu_a4004f9018sgemm_tiled_kernelEPKfS2_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 1 barriers, 8448 bytes smem
+ptxas info    : Compile time = 8.882 ms
+ptxas info    : Compiling entry function '_ZN4mini40_GLOBAL__N__60aba778_8_sgemm_cu_a4004f9018sgemm_naive_kernelEPKfS2_Pfiii' for 'sm_120'
+ptxas info    : Function properties for _ZN4mini40_GLOBAL__N__60aba778_8_sgemm_cu_a4004f9018sgemm_naive_kernelEPKfS2_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 0 barriers
+ptxas info    : Compile time = 8.192 ms
+compile OK for sm_120

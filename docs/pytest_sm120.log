@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.2.0, pluggy-1.7.0 -- /data/miniconda/envs/torch/bin/python
+cachedir: .pytest_cache
+rootdir: /data/coding
+plugins: anyio-4.16.0
+collecting ... collected 12 items
+
+tests/test_correctness.py::test_rmsnorm[1-512] PASSED                    [  8%]
+tests/test_correctness.py::test_rmsnorm[64-1024] PASSED                  [ 16%]
+tests/test_correctness.py::test_rmsnorm[128-4096] PASSED                 [ 25%]
+tests/test_correctness.py::test_rmsnorm[32-8191] PASSED                  [ 33%]
+tests/test_correctness.py::test_softmax[1-128] PASSED                    [ 41%]
+tests/test_correctness.py::test_softmax[64-1024] PASSED                  [ 50%]
+tests/test_correctness.py::test_softmax[256-4096] PASSED                 [ 58%]
+tests/test_correctness.py::test_softmax[16-8192] PASSED                  [ 66%]
+tests/test_correctness.py::test_sgemm[128-128-128] PASSED                [ 75%]
+tests/test_correctness.py::test_sgemm[256-512-64] PASSED                 [ 83%]
+tests/test_correctness.py::test_sgemm[1000-1000-1000] PASSED             [ 91%]
+tests/test_correctness.py::test_sgemm[129-257-63] PASSED                 [100%]
+
+============================= 12 passed in 30.67s ==============================

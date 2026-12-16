@@ -1,0 +1,13 @@
+# device: NVIDIA GeForce RTX 5060 Ti
+# model: /data/hf/Qwen3-0.6B | dtype: fp32 | attention: sdpa
+# patched layers: 28（每层仅替换 attention 后的 add + RMSNorm）
+# prefill logits max_abs_diff: 8.899e-05
+
+| 指标 | HF 基线 | CUDA fused | 提升 |
+| :--- | ---: | ---: | ---: |
+| Prefill 时延 | 76.629 ms | 76.058 ms | +0.75% |
+| Decode TPOT | 25.963 ms/token | 26.160 ms/token | -0.75% |
+| Decode 吞吐 | 38.517 token/s | 38.227 token/s | -0.75% |
+
+计时口径：同一进程、同一输入，预热后取中位数；包含 Python 调度与采样 argmax。
+Prefill min/max: 76.62/77.04 ms -> 75.98/76.78 ms

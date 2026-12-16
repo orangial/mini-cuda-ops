@@ -3,6 +3,8 @@ __pycache__/
 *.o
 *.so
 *.log
+# docs/ 下是随仓库归档的原始日志，需要提交
+!docs/*.log
 build/
 .cache/
 .pytest_cache/
