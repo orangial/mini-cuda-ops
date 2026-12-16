@@ -150,6 +150,16 @@ def run_softmax(args, peak_bw):
                   ["版本", "耗时 (ms)", "有效带宽 (GB/s)", "占峰值带宽"], out)
 
 
+def _matmul_tf32(a, b):
+    """用 TF32 张量核心跑 cuBLAS，作为 triton（同为 TF32）的公平对照。"""
+    prev = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = True
+    try:
+        return a @ b
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = prev
+
+
 def run_sgemm(args, peak_tflops):
     M, N, K = args.m, args.n, args.k
     torch.manual_seed(0)
@@ -164,9 +174,15 @@ def run_sgemm(args, peak_tflops):
         ("cuda tiled", lambda: cuda_ops.sgemm(a, b, variant="tiled")),
         ("cuda reg", lambda: cuda_ops.sgemm(a, b, variant="reg")),
         ("triton", lambda: triton_ops.sgemm(a, b)),
+        ("cublas (tf32)", lambda: _matmul_tf32(a, b)),
     ]
+    # Triton 的 tl.dot 在 fp32 输入下默认走 TF32，K=4096 累加后绝对误差可达 O(1e-1)；
+    # 小幅值元素（期望≈0）会被 atol 卡住，因此只对该变体放宽容差。
+    tolerances = {"triton": dict(rtol=5e-3, atol=5e-1),
+                  "cublas (tf32)": dict(rtol=5e-3, atol=5e-1)}
     for name, fn in variants:
-        reference.assert_close(f"sgemm/{name}", fn(), ref, rtol=1e-3, atol=5e-2)
+        tol = tolerances.get(name, dict(rtol=1e-3, atol=5e-2))
+        reference.assert_close(f"sgemm/{name}", fn(), ref, **tol)
 
     base = bench(variants[0][1])
     out = []
