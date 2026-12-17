@@ -1,48 +1,26 @@
 # mini-cuda-ops
 
-面向 LLM 推理的三类核心算子（**Add+RMSNorm / Softmax / SGEMM**）的手写 CUDA 实现。
+面向 LLM 推理的三类基础算子（**Add+RMSNorm**、**Softmax**、**SGEMM**）的 CUDA 实现，包含从 naive 到优化的多级版本，提供同口径的 PyTorch / Triton 对比、边界用例测试、CUDA Event 计时以及 Qwen3-0.6B 端到端接入脚本。
 
-每个算子提供「朴素 → 优化」多级版本，并与 PyTorch、Triton 做同口径对比，配套正确性用例、CUDA Event 计时与有效带宽 / TFLOPS 量化。
+## 测试环境
 
-目的不是"跑通"，而是能回答：**这个 kernel 是访存受限还是计算受限、每一步优化的收益来自哪里、离手写上限还差什么。**
-
-## 三个结论
-
-**1. 融合的收益是"字节更少"，不是"带宽更高"。**
-
-`naive` 版名义有效带宽 481 GB/s（扣掉被 L2 挡住的 `weight` 读之后约 412 GB/s），反而**高于** `fused` 的 396 GB/s —— 三个各自独立的简单 kernel 都能把带宽拉得很高。但 `fused` 少搬 57% 的字节（28 → 12 B/元素），于是总时间仍是它的 0.52 倍。
-
-优化作用在 `时间 = 字节 / 带宽` 的**分子**上，这一条比"fusion 让带宽变高"准确得多，也是面试里最容易被追问的地方。
-
-**2. 手写 fp32 SGEMM 的天花板不在 tiling，在 Tensor Core。**
-
-寄存器分块版做到 6.3 TFLOPS，是 cuBLAS fp32 的 39.4%、naive 的 4.36 倍；但 Triton 走 `tl.dot`（fp32 输入默认 TF32 张量核心）拿到 24.1 TFLOPS，**是 cuBLAS TF32 的 97.5%**。
-
-差距不在 tiling 手法：cuBLAS 把 CUDA Core 用满也只有 16.0 TFLOPS，而 TF32 张量核心给到 24.7 —— 那是另一套硬件单元。想追平只能换算法路径（`wmma` / MMA + 半精度），继续调 fp32 的 block 尺寸是在错的维度上优化。
-
-**3. 单个融合点在真实模型里救不了端到端，这是 Amdahl 决定的。**
-
-Qwen3-0.6B 共 28 层，每层融合只省 21 µs，理论上限 `28 × 21 µs ≈ 0.59 ms`，占 prefill 76.6 ms 的 **0.77%**。5 次独立运行实测均值省 `0.53 ms / +0.70%`，已经吃满了这部分上限。
-
-要继续往前，只能扩大融合面（Attention / MLP 内部），而不是把这一层再优化 10%。
-
-## 实测环境
-
-| 项 | 值 |
+| 项目 | 配置 |
 | :--- | :--- |
-| GPU | NVIDIA RTX 5060 Ti 16 GB（sm_120） |
-| 驱动 / CUDA | CUDA 12.8（V12.8.93） |
-| Python / torch | 3.12.13 / 2.10.0+cu128 |
-| 精度 | fp32 |
-| 假设峰值 | 448 GB/s、23 TFLOPS（`--peak-bw 448 --peak-tflops 23`） |
+| GPU | NVIDIA RTX 5060 Ti 16 GB (`sm_120`) |
+| CUDA | 12.8 (`V12.8.93`) |
+| Python / PyTorch | 3.12.13 / 2.10.0+cu128 |
+| 数据类型 | `fp32` |
+| 参考峰值参数 | 448 GB/s、23 TFLOPS（`--peak-bw 448 --peak-tflops 23`） |
 
-原始输出：[docs/bench_result.txt](docs/bench_result.txt)（本次）、[docs/bench_result_5070ti_laptop.txt](docs/bench_result_5070ti_laptop.txt)（上一代笔记本卡，仅作跨卡对照）。
+原始 benchmark 输出见 [docs/bench_result.txt](docs/bench_result.txt)。
 
-## 结果
+---
 
-### Fused Add + RMSNorm（rows=4096, hidden=4096）
+## 基准测试与归因分析
 
-| 版本 | 访存 (B/元素) | 耗时 (ms) | 有效带宽 (GB/s) | 相对 torch |
+### 1. Fused Add + RMSNorm（`rows=4096, hidden=4096`）
+
+| 版本 | 理论访存 (B/元素) | 耗时 (ms) | 有效带宽 (GB/s) | 相对 PyTorch |
 | :--- | ---: | ---: | ---: | ---: |
 | torch (`add` + `rms_norm`) | — | 1.6694 | — | 1.00× |
 | cuda naive（3 kernel） | 28 | 0.9763 | 481.1 | 1.71× |
@@ -51,21 +29,32 @@ Qwen3-0.6B 共 28 层，每层融合只省 21 µs，理论上限 `28 × 21 µs �
 | triton | 12 | 0.5095 | 395.1 | 3.28× |
 | triton+res | 16 | 0.7038 | 381.4 | 2.37× |
 
-`fused` 与 `triton` 差 0.2%，说明这条路径已经压到访存受限的极限。
+* **结果**：`cuda fused` 耗时 0.5086 ms（相对 PyTorch 3.28×、相对 naive 0.52×，与 Triton 基本持平）；`cuda naive` 名义有效带宽 481.1 GB/s 高于 `fused` 的 395.9 GB/s，且超出 448 GB/s 的 HBM 理论峰值。
+* **原因**：
+  * **融合收益来自访存量下降**：`fused` 将单元素访存从 28 B 降至 12 B（降幅 57%），耗时降至 52%。单 kernel 内同时执行归约与归一化导致 L2 复用率略低于三个独立流式 kernel，有效带宽略有回落（395.9 vs 约 412 GB/s），但总访存字节数减少幅度远大于带宽利用率损失。
+  * **naive 超出理论带宽的口径说明**：28 B/元素的名义口径包含 `weight` 读（4096 个 float = 16 KB），该向量被 4096 行重复读取并全程命中 L2，未产生实际 HBM 流量。扣除 `weight` 按 24 B/元素折算，真实 HBM 带宽约为 412 GB/s（约占峰值 92%）。
+  * **12 B 与 16 B 版本差异**：`rmsnorm_fused` 仅读 `x`、读 `residual`、写 `y`（12 B/元素）；`rmsnorm_fused_residual` 额外写回 `x + residual` 供下游残差流复用（16 B/元素）。Qwen3 端到端脚本接入的是 16 B 版本。PyTorch 原生路径为 `add -> pow -> mean -> rsqrt -> mul` 多 kernel 往返，无单一理论字节数，故不填访存列。
 
-### Softmax（rows=4096, hidden=4096）
+---
 
-| 版本 | 耗时 (ms) | 有效带宽 (GB/s) | 相对 torch |
-| :--- | ---: | ---: | ---: |
-| torch.softmax | 0.3444 | 389.7 | 1.00× |
-| cuda naive（3 kernel） | 0.8618 | 155.7 | 0.40× |
-| **cuda fused** | **0.3467** | 387.1 | **0.99×** |
-| cuda online | 0.3517 | 381.6 | 0.98× |
-| triton | 0.3476 | 386.2 | 0.99× |
+### 2. Softmax（`rows=4096, hidden=4096`）
 
-向量化之后 `fused` 已经**追平 torch（99.3%）**，与 Triton 同级。`naive` 那 155.7 GB/s 是"按 1 读 1 写折算"的偏低口径 —— 它实际要搬约 20 B/元素，真实带宽约 389 GB/s，和 `fused` 一样，只是字节多了 2.5 倍。
+| 版本 | 耗时 (ms) | 有效带宽 (GB/s) | 相对 PyTorch | 寄存器 / smem |
+| :--- | ---: | ---: | ---: | :--- |
+| torch.softmax | 0.3444 | 389.7 | 1.00× | — |
+| cuda naive（3 kernel） | 0.8618 | 155.7 | 0.40× | — |
+| **cuda fused (`float4`)** | **0.3467** | 387.1 | **0.99×** | 39 regs / 0 spill |
+| cuda online | 0.3517 | 381.6 | 0.98× | 31 regs / 272 B smem |
+| triton | 0.3476 | 386.2 | 0.99× | — |
 
-### SGEMM（M=N=K=4096）
+* **结果**：`cuda fused` 达到 0.3467 ms，相对 naive 加速 2.49×，与 `torch.softmax`（0.3444 ms）及 Triton（0.3476 ms）差距在 1% 以内；`cuda online` 耗时 0.3517 ms，略慢于 `fused`。
+* **原因**：
+  * **融合 + 向量化访存共同起效**：`naive` 需落盘中间矩阵 `e`，产生 3 趟 HBM 读写；`fused` 将访存压缩为 1 趟，并在 `H % 4 == 0` 时启用 `float4` 向量化（否则回退标量），将单次访存指令宽度从 4 B 提升至 16 B，编译产物 SASS 中生成 `LDG.E.128` / `STG.E.128`，寄存器占用 39 个且无 spill。仅做融合不做向量化时，无法追平 PyTorch。
+  * **online 版本略慢的开销来源**：`online` 通过 running max 维护单趟归约，但迭代中额外的 `exp` 重标定计算抵消了少写一次中间结果的收益；保留该版本用于作为 Attention 场景（无法预知整行最大值）的标准实现形态。
+
+---
+
+### 3. SGEMM（`M=N=K=4096`）
 
 | 版本 | 耗时 (ms) | TFLOPS | 相对 cuBLAS fp32 | 相对 naive |
 | :--- | ---: | ---: | ---: | ---: |
@@ -76,84 +65,45 @@ Qwen3-0.6B 共 28 层，每层融合只省 21 µs，理论上限 `28 × 21 µs �
 | cuda reg（128×128, 8×8） | 21.8697 | 6.3 | 0.39× | 4.36× |
 | triton（autotune） | 5.7115 | 24.1 | 1.51× | 16.7× |
 
-两个关键读法：
+手写版本微架构指标对比：
 
-- `triton` 比 cuBLAS **fp32** 快 1.5 倍，不是 Triton 更会写 GEMM，而是它默认用了 TF32 —— 公平对照是 `cublas (tf32)`，`triton` 是它的 **97.5%**。
-- `tiled` 比 `naive` **慢 15.7%**，这是一个刻意保留在仓库里的负收益实验，下面单独归因。
-
-### 为什么不再报"占峰值 %"
-
-`naive` 的 481.1 GB/s 折算后是 107.4%，`triton` 的 24.1 TFLOPS 折算后是 104.7% —— 都超过理论峰值，这不是测错，而是**口径**问题：
-
-- **RMSNorm 的名义字节含了 `weight`**：4096 个 float = 16 KB，被 4096 行反复读，全程命中 L2，不产生 HBM 流量。按 28 → 24 B/元素（扣掉 `weight`）折算，真实带宽约 412 GB/s，即峰值的 92%。
-- **Triton 走的是 TF32 张量核心**，和"fp32 峰值 23 TFLOPS"不是同一个硬件单元，除它没有意义。
-
-与其给一个会超过 100% 的百分比，不如只报**有效带宽 / 倍率**这两个可交叉验证的量，再把口径讲清楚。
-
-## 结论展开
-
-### 1. fusion 的收益全部来自字节数
-
-| | B/元素 | 耗时 (ms) | 字节比 | 时间比 |
-| :--- | ---: | ---: | ---: | ---: |
-| naive（3 kernel） | 28 | 0.9763 | 1.00× | 1.00× |
-| fused | 12 | 0.5086 | 0.43× | 0.52× |
-
-字节降到 43%、时间降到 52%。差值就是带宽利用率实际略降的代价：`fused` 在同一个 kernel 里既要归约又要归一化，L2 复用机会比三个独立流式 kernel 少，396 vs 412 GB/s。
-
-**所以 fusion 是"用一点带宽效率换一大截字节数"，赚的是净差。**
-
-### 2. 减少字节与减少指令是两个独立杠杆
-
-Softmax 两件事分开做，各自兑现：
-
-| 版本 | 耗时 (ms) | 相对 naive | 差在哪 |
-| :--- | ---: | ---: | :--- |
-| naive（3 kernel，落中间矩阵 `e`） | 0.8618 | 1.00× | 3 趟 HBM |
-| fused + `float4`（当前版本） | 0.3467 | 2.49× | 1 趟 HBM + 1/4 指令 |
-
-两个杠杆各自的作用要看编译产物：融合把 3 趟压成 1 趟（省字节），向量化把访存指令从 4 B 提到 16 B —— `H % 4 == 0` 时走 vec4 路径（否则回退标量），**39 寄存器、0 spill**，SASS 里能看到 `LDG.E.128` / `STG.E.128`。
-
-只做前者时 `fused` 在上一代卡上比 torch 慢 28%；两者都做完，本卡上已经落在 1% 以内（0.3467 vs 0.3444），与 Triton 同级。**减少字节与减少指令是两件事，缺一个都追不平 torch。**
-
-`online`（running max 重标定）31 寄存器、272 B smem，理论上一趟即可，实测 0.3517 ms 略慢于 `fused` —— 因为多出来的 `exp` 重标定次数抵掉了少存一趟的收益。**保留它是因为它才是 attention 里真正该用的形态**（无法预知行内最大值）。
-
-### 3. `tiled` 负收益：分块不配寄存器复用等于白做
-
-`tiled` 是 32×32 tile、256 线程，每线程只有 4 个输出。K 维每轮要读 2 次 shared memory 才换 4 次 FMA，**算术强度没有真正提升**，瓶颈从 global 访存平移到 smem 带宽：
-
-| 版本 | 每线程输出 | 每次 smem 读的 FMA 数 | 寄存器 | smem | 耗时 (ms) |
+| 版本 | 每线程输出数 | 每次 smem 读对应 FMA | 寄存器 | smem | 耗时 (ms) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| naive | 1 | 0（直接读 global） | 37 | 0 | 95.3040 |
+| naive | 1 | 0（直读 global） | 37 | 0 | 95.3040 |
 | tiled（32×32） | 4 | 2 | 38 | 8448 B | 110.2675 |
-| reg（128×128, 8×8） | 64 | 8 | **134** | 16384 B | 21.8697 |
+| reg（128×128, 8×8） | 64 | 8 | 134 | 16384 B | 21.8697 |
 
-`reg` 把每线程输出提到 64，smem 读的复用次数从 2 提到 8，才拿到 4.36 倍。**"用了 shared memory" 本身不是优化，能提高算术强度才是。**
+* **结果**：`cuda tiled`（110.27 ms）出现负优化，慢于 `naive`（95.30 ms）；`cuda reg` 达到 6.3 TFLOPS（naive 的 4.36×、cuBLAS fp32 的 39.4%）；Triton `autotune` 达到 24.1 TFLOPS（cuBLAS TF32 的 97.5%），数值上超过 23 TFLOPS 的 fp32 估计峰值。
+* **原因**：
+  * **`tiled` 负优化**：32×32 分块配 256 线程，每线程仅负责 4 个输出元素，K 维每轮需读 2 次 smem 换取 4 次 FMA，算术强度未有效提升，瓶颈从 global 访存平移至 smem 带宽与同步开销。
+  * **`reg` 加速与占用率权衡**：128×128 块内每线程计算 8×8=64 个输出，smem 复用比从 2 提升至 8；代价是单线程使用 134 个寄存器，导致每 SM 仅驻留 1 个 block（占用率约 25%），但避免了寄存器 spill 到 local memory 的更大开销。
+  * **与 Triton / cuBLAS TF32 的硬件单元差异**：`cuda reg` 与 `cublas (fp32)` 均运行在 CUDA Core 上（cuBLAS fp32 上限为 16.0 TFLOPS）；Triton 的 `tl.dot` 对 fp32 输入默认启用 TF32 Tensor Core（上限 24.7 TFLOPS），两者计算硬件不同，不能直接用 fp32 峰值计算利用率。在 CUDA Core 路径上继续微调分块参数无法跨越该硬件差距，需切换至半精度 + `wmma` / MMA 指令。
 
-`reg` 的代价也明确：134 寄存器 → 每 SM 只能驻留 1 个 block、占用率约 25%。这里选"低占用率 + 0 spill"，因为 spill 会退到 local memory，代价远大于低占用率。
+---
 
-## 端到端：Qwen3-0.6B（Amdahl 复盘）
+### 4. 端到端评测：Qwen3-0.6B（Prefill / Decode）
 
-`benchmarks/bench_e2e.py` 把每层 **attention 输出 + residual + `post_attention_layernorm`** 换成 CUDA `rmsnorm_residual`；`input_layernorm`、attention、MLP 保持 HF 原实现，fp32 加载。
+`benchmarks/bench_e2e.py` 通过 `types.MethodType` 替换 Qwen3-0.6B 共 28 层 DecoderLayer 的 `forward`，仅将每层 attention 后的 `residual add + post_attention_layernorm` 替换为 `cuda_ops.rmsnorm_residual`（16 B 版本）；`input_layernorm`、attention、MLP 保持 HF 原实现，模型以 `fp32` 加载。
 
-**正确性**：prefill logits `max_abs_diff = 8.899e-05`，融合是数值等价的。
+* **精度验证**：Prefill 输出 `logits` 的 `max_abs_diff = 8.899e-05`（通过 `rtol=1e-3, atol=1e-3` 校验）。
 
-**Prefill（1 次单跑 + 4 次重复，共 5 次独立运行）**
+**Prefill（`prompt_length=512`, `batch_size=1`，1 次单跑 + 4 次重复共 5 次独立运行）**
 
-| 运行 | HF 基线 (ms) | CUDA fused (ms) | 提升 | 绝对节省 |
+| 运行轮次 | HF 基线 (ms) | CUDA fused (ms) | 相对提升 | 绝对节省 (ms) |
 | :--- | ---: | ---: | ---: | ---: |
-| 1 | 76.629 | 76.058 | +0.75% | 0.57 ms |
-| 2 | 76.745 | 76.128 | +0.81% | 0.62 ms |
-| 3 | 76.827 | 76.186 | +0.84% | 0.64 ms |
-| 4 | 76.659 | 76.862 | −0.27% | −0.20 ms |
-| 5 | 77.207 | 76.177 | +1.35% | 1.03 ms |
-| **均值** | 76.81 | 76.28 | **+0.70%** | **0.53 ms** |
+| 1 | 76.629 | 76.058 | +0.75% | +0.57 |
+| 2 | 76.745 | 76.128 | +0.81% | +0.62 |
+| 3 | 76.827 | 76.186 | +0.84% | +0.64 |
+| 4 | 76.659 | 76.862 | −0.27% | −0.20 |
+| 5 | 77.207 | 76.177 | +1.35% | +1.03 |
+| **均值** | **76.81** | **76.28** | **+0.70%** | **+0.53** |
 
-**Amdahl 对账**：Qwen3-0.6B 单层张量形状是 `512 × 1024`，按上面 4096×4096 测出的同一口径折算，每层融合约省 **21 µs**；28 层理论上限 **≈0.59 ms**。实测均值 0.53 ms 是上限的 90%，两者吻合。而这个上限本身只占端到端的 **0.77%** —— 所以 +0.70% 已经是这条路径能拿到的几乎全部。
+* **结果**：Prefill 均值耗时从 76.81 ms 降至 76.28 ms，节省 0.53 ms（+0.70%）。
+* **原因**：受 Amdahl 定律约束。Qwen3-0.6B 单层张量形状为 `512 × 1024`，按同口径微基准折算，单层融合节省约 21 µs，28 层理论上限为 `28 × 21 µs ≈ 0.59 ms`，仅占 76.81 ms 总耗时的 **0.77%**。实测 0.53 ms 已达到该融合点理论上限的约 90%。进一步提升端到端性能需要扩大融合范围（Attention / MLP 内部）。
 
-**Decode（TPOT）判为噪声**
+**Decode（TPOT，`decode_steps=64`）**
 
-| 运行 | 基线 (ms/token) | CUDA fused | 提升 |
+| 运行轮次 | HF 基线 (ms/token) | CUDA fused (ms/token) | 相对变化 |
 | :--- | ---: | ---: | ---: |
 | 1 | 25.963 | 26.160 | −0.75% |
 | 2 | 26.429 | 25.874 | +2.15% |
@@ -161,112 +111,104 @@ Softmax 两件事分开做，各自兑现：
 | 4 | 26.261 | 26.313 | −0.20% |
 | 5 | 25.915 | 26.002 | −0.34% |
 
-符号不一致、跨度 5.6 个百分点，理论该有的 +2.3% 完全被抖动淹没 —— decode 每 token 25~26 ms 里 Python 调度与逐 token 同步的开销就在同一量级，**这个量级的差异在本实验里不可测**。如实报告为噪声，而不是挑一次好看的写上去。
+* **结果**：5 次运行正负号不一致，波动跨度达 5.6 个百分点，判定为噪声。
+* **原因**：理论收益约 +2.3%，但单步 decode 25~26 ms 中包含大量 Python 调度、HF 动态路由及逐 token 同步开销，其随机抖动幅值大于单点融合带来的信号量级，在当前评测口径下不可测。
 
 原始日志：[docs/e2e_qwen3_0.6b.log](docs/e2e_qwen3_0.6b.log)、[docs/e2e_qwen3_0.6b_repeat.log](docs/e2e_qwen3_0.6b_repeat.log)。
 
-## 正确性覆盖
+---
 
-12 组用例全绿（[docs/pytest_sm120.log](docs/pytest_sm120.log)，`12 passed in 30.67s`），专门覆盖容易翻车的形状：
+## 正确性测试覆盖
 
-| 形状 | 覆盖的问题 |
+`pytest` 共 12 组用例全部通过（[docs/pytest_sm120.log](docs/pytest_sm120.log)，`12 passed in 30.67s`），覆盖以下边界形状：
+
+| 测试形状 | 验证目标 |
 | :--- | :--- |
-| `H = 8191`（非 4 的倍数） | 走标量回退路径，验证 `float4` 分支的守卫 |
-| `H = 128 < BLOCK=256` | 整段 warp 空转，验证 `-INFINITY` 参与运算不产生 NaN |
-| `H = 8192`（= 32 × BLOCK） | 主路径，满占用 |
-| `129 × 257 × 63` | SGEMM 的 M/N/K 均非 128 倍数，验证边界分支 |
-| `1000 × 1000 × 1000` | 非 2 的幂 + 中等规模 |
+| `H = 8191` | 非 4 的倍数，触发 `float4` 向量化守卫并回退标量路径 |
+| `H = 128`（`< BLOCK=256`） | 空转 warp 场景，验证 `-INFINITY` 初值参与归约不产生 NaN |
+| `H = 8192`（`= 32 × BLOCK`） | 满占用主路径 |
+| `129 × 257 × 63` | SGEMM 的 M/N/K 均非 128 倍数，验证分块边界判断 |
+| `1000 × 1000 × 1000` | 非 2 的幂次中等规模矩阵 |
+
+---
 
 ## 快速开始
 
 ```bash
 pip install -r requirements.txt
 
-# 1) 纯编译检查（不需要 GPU，仅有 CUDA toolkit 即可）
+# 1. 纯编译检查（仅需 CUDA Toolkit，无需 GPU；输出寄存器与 spill 信息）
 bash scripts/compile_check.sh sm_120
 
-# 2) 正确性（需要 GPU）
+# 2. 正确性测试（需要 GPU）
 python -m pytest tests/test_correctness.py -v
 
-# 3) 基准（首次运行会在线编译扩展，约 1~2 分钟）
-export TORCH_CUDA_ARCH_LIST=12.0                  # 5060 Ti；4090 用 8.9，A100 用 8.0，T4 用 7.5
+# 3. 算子微基准测试（首次运行会触发 JIT 编译，约 1~2 分钟）
+export TORCH_CUDA_ARCH_LIST=12.0   # RTX 5060 Ti；4090=8.9，A100=8.0，T4=7.5
 python benchmarks/bench.py --op all --peak-bw 448 --peak-tflops 23
 
-# 4) 端到端（需单独装 transformers==4.51.3，见 requirements.txt）
+# 4. 端到端测试（需安装 transformers==4.51.3）
 python benchmarks/bench_e2e.py --model Qwen/Qwen3-0.6B --prompt-length 512 --decode-steps 64
 ```
 
-`--peak-bw / --peak-tflops` 是唯一需要按卡改的参数；内置型号表里没有的卡会 fallback 到 1000 GB/s / 30 TFLOPS，必须显式覆盖，否则表里的百分比没有意义（也不会被 README 引用）。
+注：内置型号表未收录的 GPU 会默认回退至 `1000 GB/s / 30 TFLOPS`，运行 `bench.py` 时需通过 `--peak-bw` 和 `--peak-tflops` 显式指定目标硬件参数。
+
+---
 
 ## 目录结构
 
-```
+```text
 csrc/
-  common.cuh     # warp shuffle / block 两级归约、CUDA 错误检查
-  ops.h          # 9 个 launcher 声明（.cu 与 pybind11 之间的唯一契约）
-  rmsnorm.cu     # naive(3 kernel) / fused(12B) / fused+res(16B)
-  softmax.cu     # naive(3 kernel) / fused(smem) / online(running max)
-  sgemm.cu       # naive / 32x32 tiling / 128x128+8x8 register tiling
-  bindings.cpp   # pybind11 绑定：Tensor -> 裸指针，参数校验
-python/miniops/  # 包名故意不叫 kernels：会顶掉 HuggingFace 的 kernels 包
-  cuda_ops.py    # torch.utils.cpp_extension 在线编译 + variant 分发
-  triton_ops.py  # Triton 实现（与手写 CUDA 同口径对比）
-  reference.py   # torch 参考实现 + 误差检查
-benchmarks/bench.py        # CUDA Event 计时、带宽/TFLOPS、markdown 输出
-benchmarks/bench_e2e.py    # Qwen3 接入与 prefill/decode 端到端对比
-tests/test_correctness.py  # 12 组用例
-scripts/compile_check.sh   # nvcc -c + -Xptxas -v，无 GPU 也能查寄存器/spill
-docs/                      # 原始日志：bench / compile / pytest / e2e
+  common.cuh                # warp shuffle / block 两级归约、CUDA 错误检查宏
+  ops.h                     # 9 个算子 launcher 声明（.cu 与 pybind11 的唯一接口）
+  rmsnorm.cu                # naive (3 kernel) / fused (12B) / fused+res (16B)
+  softmax.cu                # naive (3 kernel) / fused (smem+float4) / online
+  sgemm.cu                  # naive / 32x32 tiled / 128x128+8x8 register tiling
+  bindings.cpp              # pybind11 绑定：Tensor 校验与裸指针提取
+python/miniops/             # 避开 kernels 命名，防止遮蔽 HuggingFace kernels 包
+  cuda_ops.py               # torch.utils.cpp_extension 在线编译与变体分发
+  triton_ops.py             # Triton 对照实现
+  reference.py              # PyTorch 参考实现与数值误差校验
+benchmarks/
+  bench.py                  # CUDA Event 计时、有效带宽/TFLOPS 统计与表格输出
+  bench_e2e.py              # Qwen3-0.6B monkey patch 接入与 prefill/decode 评测
+tests/
+  test_correctness.py       # 12 组边界与数值精度用例
+scripts/
+  compile_check.sh          # nvcc -c -Xptxas -v 独立编译检查
+docs/                       # 原始日志：bench / compile / pytest / e2e
 ```
 
-设计约束：**`.cu` 不 include torch**，`ops.h` 只暴露裸指针 + `cudaStream_t`。因此 kernel 层可以在无 GPU、无 PyTorch 的机器上独立编译验证（`docs/compile_sm120.log` 就是纯 `nvcc -c` 的产物）。
+**解耦约束**：所有 `.cu` 文件不依赖 `torch` 头文件，`ops.h` 仅暴露裸指针与 `cudaStream_t`。kernel 层可在无 GPU、无 PyTorch 的环境中通过 `nvcc -c` 独立编译验证（见 [docs/compile_sm120.log](docs/compile_sm120.log)）。
 
-## 12 B 还是 16 B
-
-`rmsnorm` 的访存口径是面试最容易被追问的点，两个版本都实装：
-
-| 版本 | 读写构成 | B/元素 |
-| :--- | :--- | ---: |
-| `rmsnorm_fused` | 读 x + 读 residual + 写 y | 12 |
-| `rmsnorm_fused_residual` | 上述三项 + 写回 `x + residual` | 16 |
-
-真实 LLM（Llama / Qwen）里，下一层残差连接要用到更新后的 residual stream，所以量产实现是 **16 B** —— 这也是 `bench_e2e.py` 里接进 Qwen3 的那个版本，端到端代价里已经含这笔写回。
-
-torch 那一行不填访存：`z=x+r` → `pow` → `mean` → `rsqrt` → `mul` 是多次 kernel 往返，没有单一理论字节数，硬折算一个值只会造成口径混用。
+---
 
 ## 已知限制
 
-- **只支持 fp32**：真实推理用 bf16/fp16，本仓库没有做半精度路径；端到端实验因此也只是"fp32 下单个融合点的收益"，不是生产推理成绩
-- **只有一个融合点**：Attention、MLP 内部未融合，结论 3 的 Amdahl 上限就是由此而来
-- **未运行 ncu**：无 performance counter 权限，瓶颈判断基于理论访存推算 + 有效带宽交叉验证，不是实测 counter
-- **峰值常数是估计值**：所以不报"占峰值 %"，只报倍率与有效带宽
-- **decode 端到端不可测**：噪声跨度（5.6 个百分点）大于信号（2.3 个百分点），如实标注为噪声
-- **`transformers==4.51.3` 是硬依赖**：4.52+ 的 decoder layer 改为返回 tensor / `Cache` 对象，`bench_e2e.py` 按 4.51 的 `tuple` + `past_key_values` 接口写，升级即挂
-- `softmax` 的标量路径仍在（`H % 4 != 0`），正确性优先
-- `softmax` 仍是两次 block 级归约，`H ≤ 1024` 时的纯 warp 归约尚未实现
-- `sgemm` 的 `tiled` 未优化，作为负收益对照保留
+* **精度限制**：仅实现 `fp32` 路径，未支持 `fp16` / `bf16`；端到端评测反映的是 fp32 下单融合点的收益，不代表生产级半精度推理性能。
+* **融合范围**：仅替换每层 attention 后的 `add + post_attention_layernorm`，Attention 与 MLP 内部仍为 HF 原生实现。
+* **性能剖析**：受环境 performance counter 权限限制未运行 `ncu`，瓶颈归因基于理论访存量、PTX/SASS 寄存器报告与有效带宽交叉验证。
+* **峰值口径**：硬件峰值参数为估计值，因此主表仅报告绝对耗时、有效带宽与相对倍率，不报告峰值百分比。
+* **依赖版本**：`bench_e2e.py` 强依赖 `transformers==4.51.3`（4.52+ 变更了 DecoderLayer 返回值类型与 `Cache` 接口）。
+* **算子未尽优化**：`softmax` 在 `H % 4 != 0` 时走标量路径，且仍采用两次 block 级归约（未针对 `H <= 1024` 实现纯 warp 归约）；`sgemm` 的 `tiled` 版本保留为负收益对照。
 
-## 调试记录：三类典型缺陷
+---
 
-按发现阶段排列，这三类恰好覆盖了 CUDA 工程中最常见的坑：
+## 调试与工程踩坑记录
 
-| 阶段 | 缺陷 | 症状 |
+| 阶段 | 问题现象 | 根因与修复 |
 | :--- | :--- | :--- |
-| 编译期 | 预处理指令拼写、`reinterpret_cast` 目标类型错误、模板实参缺失 | 直接报错，最容易被发现 |
-| 链接期 | `.cu` 里 launcher 定义在 `namespace mini`，头文件却声明在全局 | 编译通过、`import` 时 `undefined symbol: _Z16...`（全局符号）而非 `_ZN4mini16...` |
-| 运行期 | 行宽小于 block 时，空 warp 的 `m = -INFINITY` 让 `exp(m - M)` 算出 `inf - inf` | 整行输出 NaN，且只在 `H < BLOCK` 的形状上复现 |
+| 编译期 | 编译直接报错 | 预处理指令拼写、`reinterpret_cast` 类型不匹配、模板实参缺失，通过 `compile_check.sh` 静态拦截。 |
+| 链接期 | 编译通过，`import` 时报错 `undefined symbol: _Z16...` | `.cu` 中 launcher 定义在 `namespace mini` 内，但 `ops.h` 声明在全局命名空间，导致 C++ 符号修饰（mangling）不一致。统一声明与定义命名空间后解决。 |
+| 运行期 | 仅在 `H < BLOCK` 形状下整行输出 `NaN` | 未进入 `for (i = threadIdx.x; i < H; i += BLOCK)` 循环的空转线程持有初值 `m = -INFINITY`，归约求 `exp(m - M)` 时触发 `-inf - (-inf)`。为归约分支增加有效线程掩码/守卫。 |
+| JIT 编译 | 运行时报错 `no kernel image is available` | 未设置 `TORCH_CUDA_ARCH_LIST`，导致 `cpp_extension` 编译到不匹配的 SM 架构。 |
+| 导入冲突 | 加载 HF 模型时 `from kernels import CUDAProperties` 失败 | 本地目录原命名为 `python/kernels`，`sys.path.insert(0, ...)` 后遮蔽了 HuggingFace 依赖的 `kernels` 包。更名为 `miniops` 解决。 |
 
-第三类的判据值得记下来：凡是 `for (i = threadIdx.x; i < N; i += BLOCK)` 后面跟归约的 kernel，都要问一句"N < BLOCK 时，没进循环的线程其初值参与运算会发生什么"。
+---
 
-还有两个不算缺陷但值得记的坑：
+## 后续工作
 
-- **`torch.utils.cpp_extension` 的 JIT 编译**：`TORCH_CUDA_ARCH_LIST` 不设会编到错误的 SM，跑起来是 `no kernel image is available`。
-- **包名冲突**：本项目原先叫 `python/kernels`，`sys.path` 一插入就顶掉了 HuggingFace Transformer 的 `kernels` 包，`from kernels import CUDAProperties` 直接失败。改成 `miniops` 是根治，靠 `importlib` 按路径加载只是绕。
-
-## 后续方向
-
-1. **Attention kernel**（FlashAttention 式的 online softmax + 融合 residual/norm）：这是唯一能把端到端收益从 0.7% 拉上去的方向
-2. Decode 阶段 GEMV / 小 batch GEMM（访存受限，与 SGEMM 完全不同的优化套路）
-3. bf16 / fp16 路径，以及 `wmma` / MMA 手写 Tensor Core GEMM —— 补上结论 2 里纯 CUDA Core 与 TF32 之间的差距
-4. Softmax 单次归约（`H ≤ 1024` 时纯 warp 归约，免掉两次 `__syncthreads()`）
-5. 修 `tiled` 的算术强度问题，或改为 K 维展开 + `cp.async`
+1. **半精度与 Tensor Core**：补充 `fp16` / `bf16` 路径，基于 `wmma` / `mma` 实现 Tensor Core GEMM。
+2. **扩大端到端融合面**：实现 FlashAttention 风格的 online softmax + attention kernel，并向 MLP（`SiLU+Mul`）扩展融合。
+3. **Decode 阶段算子**：针对小 batch / `batch=1` 的访存受限场景，补充 GEMV 与小矩阵专用 kernel。
+4. **Softmax 与 SGEMM 细化**：为 `H <= 1024` 的 Softmax 实现纯 warp 归约以省去 `__syncthreads()`；为 SGEMM 引入 K 维展开与 `cp.async` 异步拷贝。
